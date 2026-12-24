@@ -15,7 +15,7 @@ python3 Main.py
 python3 -m pytest -q
 ```
 
-Each run writes a fresh `output/testN/` directory with `summary.json`, `measurements.csv`, `attack_results.json`, and `passports.json`.
+Each run writes a fresh `output/testN/` directory with `summary.json`, `measurements.csv`, `attack_results.json`, `passports.json`, plus `figures/verification_latency.png` and `figures/attack_detection.png`.
 
 ## Measurement boundaries
 
