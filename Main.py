@@ -5,6 +5,7 @@ from statistics import median
 from datetime import datetime,timezone
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ccepp.core import Registries,key_id,make_attestation,make_checkpoint_proof,issue_passport,verify
+from ccepp.reporting import save_figures
 def run(root=Path("output"),samples=30):
     root.mkdir(parents=True,exist_ok=True)
     i=1
@@ -46,6 +47,7 @@ def run(root=Path("output"),samples=30):
         entries=[r for r in measurements if r["method"]==method]
         stats[method]={"trials":len(entries),"median_issue_us":median(r["issue_us"] for r in entries),"median_verify_us":median(r["verify_us"] for r in entries),"median_passport_bytes":median(r["passport_bytes"] for r in entries),"valid_acceptances":sum(r["verdict"]=="ACCEPT_WITH_ASSUMPTIONS" for r in entries)}
     summary={"date_utc":datetime.now(timezone.utc).isoformat(),"python":platform.python_version(),"platform":platform.platform(),"note":"Local Python chain-state simulation; no Anvil nodes, Solidity, EVM receipts-trie, or actual inter-chain confirmation.","samples_per_method":samples,"attack_detection":{"total":len(attacks),"detected":sum(r["detected"] for r in attacks)},"stats":stats}
+    save_figures(measurements,attacks,out)
     (out/"summary.json").write_text(json.dumps(summary,indent=2));print(json.dumps({"output":str(out),"stats":stats,"attack_detection":summary["attack_detection"]},indent=2))
     return out
 if __name__=="__main__":run()
