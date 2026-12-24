@@ -4,6 +4,7 @@ import copy, hashlib, json, time
 from dataclasses import dataclass, field
 from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 EVIDENCE=b"CCEPP-EVIDENCE-v1\x00"; CLAIM=b"CCEPP-CLAIM-v1\x00"; PASSPORT=b"CCEPP-PASSPORT-v1\x00"; PROOF=b"CCEPP-CHECKPOINT-v1\x00"
 def canonical(value):
@@ -15,7 +16,7 @@ def valid_sig(public,domain,value,signature):
     try:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify(bytes.fromhex(signature),domain+canonical(value))
         return True
-    except (ValueError,TypeError):return False
+    except (ValueError,TypeError,InvalidSignature):return False
 @dataclass
 class Registries:
     source_chain_id:int=31337
