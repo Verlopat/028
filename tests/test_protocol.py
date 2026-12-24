@@ -24,3 +24,12 @@ def test_committee_quorum():
     good=issue_passport(source,reg.destination_chain_id,"committee",make_attestation(source,members[:2],"committee"),issuer)
     assert verify(bad,reg,*allowed)["decision"]=="REJECT"
     assert verify(good,reg,*allowed)["decision"]=="ACCEPT_WITH_ASSUMPTIONS"
+
+
+def test_forged_signature_is_rejected():
+    reg=Registries();issuer=Ed25519PrivateKey.generate();relay=Ed25519PrivateKey.generate()
+    source=reg.source_commit({"report_id":"IR-003"},100)
+    art=make_attestation(source,[relay],"centralized")
+    passport=issue_passport(source,reg.destination_chain_id,"centralized",art,issuer)
+    passport["issuer_signature"]="00"*64
+    assert verify(passport,reg,{key_id(issuer)},{key_id(relay)},set())["decision"]=="REJECT"
