@@ -1,0 +1,30 @@
+name: Verify CCEPP local research fixture
+on:
+  push:
+    branches: [feature/ccepp-research-prototype]
+  pull_request:
+    branches: [main]
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run unit tests
+        run: python -m pytest -q
+      - name: Run one-command experiment
+        run: python Main.py
+      - name: Assert expected measurement matrix
+        run: |
+          python - <<'PY'
+          import json, glob
+          path=glob.glob('output/test*/summary.json')[-1]
+          x=json.load(open(path))
+          assert x['attack_detection'] == {'total':24,'detected':24}
+          assert all(x['stats'][method]['valid_acceptances']==30 for method in ('centralized','committee','checkpoint'))
+          print('Validated',path)
+          PY
