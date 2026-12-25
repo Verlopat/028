@@ -1,0 +1,15 @@
+{
+  "policy_id": "high_assurance_v1",
+  "policy_version": "1.0",
+  "accepted_methods": [
+    "proof_based"
+  ],
+  "minimum_confirmations": 6,
+  "minimum_threshold": 3,
+  "allow_trusted_checkpoint": true,
+  "maximum_checkpoint_age_seconds": 600,
+  "maximum_passport_age_seconds": 21600,
+  "reject_conflicts": true,
+  "require_destination_binding": true,
+  "allow_centralized_relayer": false
+}
