@@ -90,10 +90,13 @@ def run_evm(chains, root: Path, *, config: dict):
             started=time.perf_counter_ns()
             cpu_before=process.cpu_times()
             src,receipt=chains.commit(incident, f"{trial}-{method}")
+            source_done=time.perf_counter_ns()
             conf=chains.mine_confirmations(src.block_number,confirmations)
+            confirm_done=time.perf_counter_ns()
             checkpoint_receipt=None
             if method == "proof_based":
                 checkpoint_receipt=chains.pin_checkpoint(src)
+            checkpoint_done=time.perf_counter_ns()
             statement=transfer_statement(src.model_dump(),chains.dest_id,confirmations,0)
             issue_start=time.perf_counter_ns()
             if method == "centralized":
@@ -102,6 +105,7 @@ def run_evm(chains, root: Path, *, config: dict):
                 artifact=attest(method,statement,committee[:threshold])
             else:
                 artifact=chains.proof(receipt,src)
+            artifact_done=time.perf_counter_ns()
             passport=create_passport(src,chains.dest_id,method,artifact,issuer,
                                       required=confirmations,confirmed=conf,created_at=int(time.time()),nonce=trial)
             issue_end=time.perf_counter_ns()
@@ -121,7 +125,12 @@ def run_evm(chains, root: Path, *, config: dict):
                 registry=chains,required_source_contract=src.contract,now=ctx.now)
             repeated=verify_passport(passport,eval_policy,repeated_ctx)
             reproducibility.append({"trial":trial,"method":method,
-                "matching_decisions":decision==repeated,"decision":decision["decision"]})
+                "matching_decisions":decision==repeated,
+                "first_report_hash":hash_obj("artifact",decision),
+                "second_report_hash":hash_obj("artifact",repeated),
+                "matching_normalized_report_hash":hash_obj("artifact",decision)==hash_obj("artifact",repeated),
+                "decision":decision["decision"]})
+            registration_started=time.perf_counter_ns()
             register_receipt=chains.register(passport)
             finished=time.perf_counter_ns()
             cpu_after=process.cpu_times()
@@ -173,7 +182,14 @@ def run_evm(chains, root: Path, *, config: dict):
                         "verdict":result["decision"],"assumptions":len(result["residual_assumptions"])})
             residual.append({"trial":trial,"method":method,"trust_boundary":";".join(decision["residual_assumptions"]),
                 "semantic_truth_proven":False,"checkpoint_consensus_verified":False})
-            measurements.append({"trial":trial,"method":method,"issue_ms":(issue_end-issue_start)/1e6,
+            measurements.append({"trial":trial,"method":method,"verdict":decision["decision"],
+                "source_submit_ms":(source_done-started)/1e6,
+                "confirmation_wait_ms":(confirm_done-source_done)/1e6,
+                "checkpoint_ms":(checkpoint_done-confirm_done)/1e6,
+                "artifact_creation_ms":(artifact_done-issue_start)/1e6,
+                "passport_sign_ms":(issue_end-artifact_done)/1e6,
+                "destination_registration_ms":(finished-registration_started)/1e6,
+                "issue_ms":(issue_end-issue_start)/1e6,
                 "verify_ms":(verify_end-verify_start)/1e6,"transfer_ms":(finished-started)/1e6,
                 "source_gas":receipt.gasUsed,"registration_gas":register_receipt.gasUsed,
                 "checkpoint_gas":checkpoint_receipt.gasUsed if checkpoint_receipt else 0,
