@@ -73,7 +73,8 @@ def compile_contracts():
     if shutil.which("forge"):
         run(["forge","build","--root",str(ROOT)])
     elif shutil.which("docker"):
-        run(["docker","run","--rm","--volume",f"{ROOT}:/work","--workdir","/work",
+        run(["docker","run","--rm","--user",f"{os.getuid()}:{os.getgid()}",
+             "--volume",f"{ROOT}:/work","--workdir","/work",
              "--entrypoint","forge","ghcr.io/foundry-rs/foundry:stable","build","--root","/work"])
     else:
         raise RuntimeError("Neither Forge nor Docker Foundry toolchain available; cannot compile Solidity")
