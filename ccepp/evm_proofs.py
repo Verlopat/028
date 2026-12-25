@@ -27,6 +27,8 @@ def hex0(value):
 
 
 def numeric(value):
+    if isinstance(value, (bytes, bytearray)):
+        return int.from_bytes(value, "big")
     return int(value, 16) if isinstance(value, str) and value.startswith("0x") else int(value)
 
 
