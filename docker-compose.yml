@@ -1,0 +1,11 @@
+services:
+  source:
+    image: ghcr.io/foundry-rs/foundry:stable
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--port", "8545", "--chain-id", "31337", "--mnemonic", "test test test test test test test test test test test junk"]
+    ports: ["127.0.0.1:8545:8545"]
+  destination:
+    image: ghcr.io/foundry-rs/foundry:stable
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--port", "8545", "--chain-id", "31338", "--mnemonic", "test test test test test test test test test test test junk"]
+    ports: ["127.0.0.1:8546:8545"]

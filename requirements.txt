@@ -1,0 +1,15 @@
+cryptography>=43,<47
+pydantic>=2.9,<3
+web3>=7.0,<8
+eth-account>=0.13,<0.14
+eth-utils>=5,<7
+trie>=3,<4
+rlp>=4,<5
+pandas>=2.2,<3
+pyarrow>=17
+scipy>=1.14
+statsmodels>=0.14
+matplotlib>=3.9
+psutil>=6
+pytest>=8
+python-dotenv>=1

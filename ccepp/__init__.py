@@ -1,0 +1,1 @@
+"""Cross-Chain Evidence Passport Protocol (CCEPP)."""

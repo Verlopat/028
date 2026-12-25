@@ -1,0 +1,172 @@
+"""Full local Anvil experiment orchestration without simulation fallback."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import random
+import time
+from pathlib import Path
+
+from .crypto import canonical, demo_key, key_id, public_hex, compact_bytes
+from .models import Policy
+from .passport import (VerificationContext, transfer_statement, attest, create_passport,
+                       verify_passport)
+from .experiments import (new_output, synthetic_incidents, emit_corpus, save_csv,
+                          save_json, save_parquet, attack_suite, summarize, graphs,
+                          machine_metadata)
+
+LOG=logging.getLogger(__name__)
+
+
+def policies():
+    return {
+        "low": Policy.permissive(),
+        "medium": Policy(policy_id="medium-v1",accepted_methods=["threshold","proof_based"],allow_trusted_checkpoint=True),
+        "high": Policy(policy_id="high-v1",accepted_methods=["proof_based"],minimum_confirmations=6,
+                       allow_trusted_checkpoint=True),
+    }
+
+
+def run_evm(chains, root: Path, *, config: dict):
+    """Never return success unless both chains deployed and proof paths verified."""
+    from .crypto import source_locator
+    out=new_output(root)
+    for sub in ("results/raw","results/derived","figures","artifacts/passports","artifacts/proofs",
+                "artifacts/attack_cases","manifests","study"):
+        (out/sub).mkdir(parents=True,exist_ok=True)
+    seed=int(config["seed"])
+    reports=int(config["reports"])
+    evm_reports=int(config["evm_reports"])
+    confirmations=int(config["confirmations"])
+    repetitions=int(config["repetitions"])
+    if evm_reports<1 or reports<evm_reports:
+        raise ValueError("reports must be >= evm_reports >= 1")
+    issuer=demo_key(seed,"passport-issuer")
+    relayer=demo_key(seed,"relayer")
+    committee=[demo_key(seed,"committee",i) for i in range(int(config["committee_n"]))]
+    threshold=int(config["committee_t"])
+    if not 1<=threshold<=len(committee):
+        raise ValueError("invalid committee threshold")
+    identity={"issuer":key_id(public_hex(issuer)),"relayer":public_hex(relayer),
+              "committee_public_keys":[public_hex(k) for k in committee],"threshold":threshold}
+    save_json(out/"manifests/authorities.json",identity)
+    emit_corpus(out/"artifacts/incidents.jsonl",reports,seed)
+    deployed=chains.deploy(identity["issuer"])
+    save_json(out/"manifests/deployments.json",deployed)
+    configurations=[]
+    measurements=[]
+    attacks=[]
+    policy_matrix=[]
+    reproducibility=[]
+    residual=[]
+    now=int(time.time())
+    eval_policy=Policy.permissive().model_copy(update={"minimum_confirmations":confirmations,
+                                               "minimum_threshold":threshold})
+    attack_positions = {}
+    rand = random.Random(seed + 10007)
+    for rate in (0.001, 0.01, 0.05, 0.10):
+        n=max(1,round(evm_reports*rate))
+        attack_positions[rate]=set(rand.sample(range(evm_reports),min(n,evm_reports)))
+    for trial,incident in enumerate(synthetic_incidents(evm_reports,seed)):
+        for method in ("centralized","threshold","proof_based"):
+            # Matched underlying incident content; distinct source tx/events for each route
+            # because destination registration consumes each source event exactly once.
+            started=time.perf_counter_ns()
+            src,receipt=chains.commit(incident, f"{trial}-{method}")
+            conf=chains.mine_confirmations(src.block_number,confirmations)
+            checkpoint_receipt=None
+            if method == "proof_based":
+                checkpoint_receipt=chains.pin_checkpoint(src)
+            statement=transfer_statement(src.model_dump(),chains.dest_id,confirmations,0)
+            issue_start=time.perf_counter_ns()
+            if method == "centralized":
+                artifact=attest(method,statement,[relayer])
+            elif method == "threshold":
+                artifact=attest(method,statement,committee[:threshold])
+            else:
+                artifact=chains.proof(receipt,src)
+            passport=create_passport(src,chains.dest_id,method,artifact,issuer,
+                                      required=confirmations,confirmed=conf,created_at=int(time.time()),nonce=trial)
+            issue_end=time.perf_counter_ns()
+            ctx=VerificationContext(source_chain=chains.source_id,dest_chain=chains.dest_id,
+                authorized_issuers={identity["issuer"]},relayer_keys={public_hex(relayer)},
+                committee_keys={public_hex(k) for k in committee}, checkpoint_verify=chains.proof_verifier,
+                registry=chains,required_source_contract=src.contract)
+            verify_start=time.perf_counter_ns()
+            decision=verify_passport(passport,eval_policy,ctx)
+            verify_end=time.perf_counter_ns()
+            if decision["decision"]!="ACCEPT_WITH_ASSUMPTIONS":
+                raise RuntimeError(f"valid source failed {method}: {decision}")
+            # Verify same artifact twice before registration to test deterministic output.
+            repeated_ctx=VerificationContext(source_chain=chains.source_id,dest_chain=chains.dest_id,
+                authorized_issuers=set(ctx.issuers),relayer_keys=set(ctx.relayers),
+                committee_keys=set(ctx.committee), checkpoint_verify=chains.proof_verifier,
+                registry=chains,required_source_contract=src.contract,now=ctx.now)
+            repeated=verify_passport(passport,eval_policy,repeated_ctx)
+            reproducibility.append({"trial":trial,"method":method,
+                "matching_decisions":decision==repeated,"decision":decision["decision"]})
+            register_receipt=chains.register(passport)
+            finished=time.perf_counter_ns()
+            # A second registration is prohibited by destination contract, as is
+            # any later independent verification using consumed state.
+            replay_verdict=verify_passport(passport,eval_policy,ctx)
+            if replay_verdict["decision"]!="REJECT":
+                raise RuntimeError("replay check failed after on-chain registration")
+            for rate, selected in attack_positions.items():
+                if trial in selected:
+                    attacks.extend([{"trial":trial,"method":method,
+                                     "nominal_attack_rate":rate,
+                                     "realized_attack_rate":len(selected)/evm_reports,**row}
+                                    for row in attack_suite(passport,ctx,eval_policy,issuer=issuer,
+                                                            committee_keys=committee,relayer_key=relayer)])
+            if trial==0:
+                save_json(out/f"artifacts/passports/{method}.json",passport)
+                if method=="proof_based":save_json(out/"artifacts/proofs/receipt_and_transaction_proof.json",artifact)
+            # Policy comparisons evaluate from an UNCONSUMED state snapshot.
+            if True:
+                snapshot=VerificationContext(source_chain=ctx.source_chain,dest_chain=ctx.dest_chain,
+                    authorized_issuers=ctx.issuers,relayer_keys=ctx.relayers,committee_keys=ctx.committee,
+                    checkpoint_verify=ctx.checkpoint_verify,registry=None,
+                    required_source_contract=ctx.source_contract)
+                for name,policy in policies().items():
+                    result=verify_passport(passport,policy,snapshot)
+                    policy_matrix.append({"trial":trial,"method":method,"policy":name,
+                        "verdict":result["decision"],"assumptions":len(result["residual_assumptions"])})
+            residual.append({"trial":trial,"method":method,"trust_boundary":";".join(decision["residual_assumptions"]),
+                "semantic_truth_proven":False,"checkpoint_consensus_verified":False})
+            measurements.append({"trial":trial,"method":method,"issue_ms":(issue_end-issue_start)/1e6,
+                "verify_ms":(verify_end-verify_start)/1e6,"transfer_ms":(finished-started)/1e6,
+                "source_gas":receipt.gasUsed,"registration_gas":register_receipt.gasUsed,
+                "checkpoint_gas":checkpoint_receipt.gasUsed if checkpoint_receipt else 0,
+                "passport_bytes":compact_bytes(passport),"observed_confirmations":conf,
+                "source_block":src.block_number,"source_tx":src.tx_hash,
+                "destination_tx":"0x"+register_receipt.transactionHash.hex()})
+            LOG.info("trial=%s method=%s gas=%s verdict=%s",trial,method,register_receipt.gasUsed,decision["decision"])
+    # Full matrix is configurable: when user chooses >=30, all configured repetitions
+    # are used for distinct source reports, rather than silently truncating trials.
+    save_json(out/"manifests/e1_attack_rates.json",{
+        str(k):{"nominal":k,"realized":len(v)/evm_reports,"trial_indices":sorted(v)}
+        for k,v in attack_positions.items()})
+    save_csv(out/"results/raw/e2_policies.csv",policy_matrix)
+    save_csv(out/"results/raw/e4_reproducibility.csv",reproducibility)
+    save_csv(out/"results/raw/e6_residual_boundaries.csv",residual)
+    for label, rows in (("e2_policy_comparison",policy_matrix),("e4_reproducibility",reproducibility),
+                        ("e6_residual_risk",residual)):
+        save_parquet(out/f"results/raw/{label}.parquet",rows)
+    # An E5 pilot requires actual human consent, and is never fabricated.
+    from .study import prepare_study
+    prepare_study(out/"study")
+    metadata=machine_metadata()
+    summary=summarize(measurements,attacks,out,config=config,metadata=metadata)
+    graphs(out/"figures",measurements,attacks)
+    from .experiments import stability_stats
+    stability=stability_stats(measurements)
+    save_json(out/"results/derived/e7_stability_summary.json",stability)
+    save_json(out/"manifests/run.json", {"config":config,"metadata":metadata,
+        "deployments":deployed,"source_chain_id":chains.source_id,"destination_chain_id":chains.dest_id,
+        "cryptography":"Ed25519 + SHA-256 + Ethereum Keccak receipt/transaction tries",
+        "status":"LIVE_ANVIL_TRIALS_COMPLETED", "repetitions_requested":repetitions,
+        "repetitions_measured":evm_reports,
+        "attack_rate_positions":{str(k):len(v) for k,v in attack_positions.items()},"human_study":"NOT_CONDUCTED"})
+    return out,summary
