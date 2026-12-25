@@ -55,3 +55,47 @@ jobs:
             /tmp/ccepp-source-anvil.log
             /tmp/ccepp-dest-anvil.log
           if-no-files-found: warn
+
+  research-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: committee-2-of-3
+            committee_n: 3
+            committee_t: 2
+          - id: committee-3-of-5
+            committee_n: 5
+            committee_t: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: pip install -r requirements.txt
+      - run: forge build
+      - name: Start two local chains
+        run: |
+          nohup anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --mnemonic "test test test test test test test test test test test junk" > /tmp/ccepp-source-anvil.log 2>&1 &
+          nohup anvil --host 127.0.0.1 --port 8546 --chain-id 31338 --mnemonic "test test test test test test test test test test test junk" > /tmp/ccepp-dest-anvil.log 2>&1 &
+          sleep 3
+      - name: Execute 30 paired EVM trials with 10,000 synthetic reports
+        run: python3 Main.py --no-docker
+        env:
+          CCEPP_REPORTS: '10000'
+          CCEPP_EVM_REPORTS: '30'
+          CCEPP_REPETITIONS: '30'
+          CCEPP_CONFIRMATIONS: '6'
+          CCEPP_COMMITTEE_N: ${{ matrix.committee_n }}
+          CCEPP_COMMITTEE_T: ${{ matrix.committee_t }}
+          CCEPP_OUTPUT: 'output'
+      - name: Upload raw evidence and summaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccepp-research-${{ matrix.id }}
+          path: output/
+          if-no-files-found: warn
