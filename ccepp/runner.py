@@ -56,6 +56,7 @@ def run_evm(chains, root: Path, *, config: dict):
     save_json(out/"manifests/deployments.json",deployed)
     configurations=[]
     measurements=[]
+    weak_baseline=[]
     attacks=[]
     policy_matrix=[]
     reproducibility=[]
@@ -68,7 +69,18 @@ def run_evm(chains, root: Path, *, config: dict):
     for rate in (0.001, 0.01, 0.05, 0.10):
         n=max(1,round(evm_reports*rate))
         attack_positions[rate]=set(rand.sample(range(evm_reports),min(n,evm_reports)))
+    from .crypto import hash_obj
     for trial,incident in enumerate(synthetic_incidents(evm_reports,seed)):
+        # B3 intentionally stores an arbitrary assertion with no authenticated
+        # source event. It is an unsafe baseline, not a verification verdict.
+        b3_start=time.perf_counter_ns()
+        b3_id=hash_obj("report_id",["B3-unverified-claim",seed,trial])
+        invented_digest=hash_obj("evidence",["UNVERIFIED",seed,trial])
+        b3_receipt=chains.register_unverified_claim(b3_id,invented_digest)
+        weak_baseline.append({"trial":trial,"claim_id":b3_id,
+            "invented_digest":invented_digest,"gas_used":b3_receipt.gasUsed,
+            "registration_ms":(time.perf_counter_ns()-b3_start)/1e6,
+            "source_receipt_verified":False,"status":"UNVERIFIED_DESTINATION_ASSERTION"})
         for method in ("centralized","threshold","proof_based"):
             # Matched underlying incident content; distinct source tx/events for each route
             # because destination registration consumes each source event exactly once.
@@ -148,6 +160,8 @@ def run_evm(chains, root: Path, *, config: dict):
     save_json(out/"manifests/e1_attack_rates.json",{
         str(k):{"nominal":k,"realized":len(v)/evm_reports,"trial_indices":sorted(v)}
         for k,v in attack_positions.items()})
+    save_csv(out/"results/raw/b3_destination_only_baseline.csv",weak_baseline)
+    save_parquet(out/"results/raw/b3_destination_only_baseline.parquet",weak_baseline)
     save_csv(out/"results/raw/e2_policies.csv",policy_matrix)
     save_csv(out/"results/raw/e4_reproducibility.csv",reproducibility)
     save_csv(out/"results/raw/e6_residual_boundaries.csv",residual)
@@ -159,6 +173,10 @@ def run_evm(chains, root: Path, *, config: dict):
     prepare_study(out/"study")
     metadata=machine_metadata()
     summary=summarize(measurements,attacks,out,config=config,metadata=metadata)
+    summary["b3_baseline"]={"cases":len(weak_baseline),"all_unauthenticated":True,
+        "median_registration_gas":__import__("statistics").median(x["gas_used"] for x in weak_baseline),
+        "interpretation":"An arbitrary digest can be stored without source verification; this is intentionally a weak baseline."}
+    save_json(out/"results/derived/summary.json",summary)
     graphs(out/"figures",measurements,attacks)
     from .experiments import stability_stats
     stability=stability_stats(measurements)
