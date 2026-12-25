@@ -1,4 +1,4 @@
-name: Cryptography and contract tests
+name: Cryptography, contracts, and two-chain integration
 on:
   push:
     branches: [main]
@@ -21,3 +21,37 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge build
       - run: forge test -vv
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: pip install -r requirements.txt
+      - run: forge build
+      - name: Start two independent Anvil chains
+        run: |
+          nohup anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --mnemonic "test test test test test test test test test test test junk" > /tmp/ccepp-source-anvil.log 2>&1 &
+          nohup anvil --host 127.0.0.1 --port 8546 --chain-id 31338 --mnemonic "test test test test test test test test test test test junk" > /tmp/ccepp-dest-anvil.log 2>&1 &
+          sleep 3
+      - name: Execute source-to-destination passport experiment
+        run: python3 Main.py --no-docker
+        env:
+          CCEPP_REPORTS: "6"
+          CCEPP_EVM_REPORTS: "2"
+          CCEPP_REPETITIONS: "2"
+          CCEPP_CONFIRMATIONS: "2"
+          CCEPP_OUTPUT: "output"
+      - name: Preserve outputs and node logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccepp-two-chain-evidence
+          path: |
+            output/
+            /tmp/ccepp-source-anvil.log
+            /tmp/ccepp-dest-anvil.log
+          if-no-files-found: warn
