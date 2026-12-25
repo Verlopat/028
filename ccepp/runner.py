@@ -56,6 +56,9 @@ def run_evm(chains, root: Path, *, config: dict):
     save_json(out/"manifests/deployments.json",deployed)
     configurations=[]
     measurements=[]
+    receipts_path=out/"results/raw/blockchain_receipts.jsonl"
+    import psutil
+    process=psutil.Process(os.getpid())
     weak_baseline=[]
     attacks=[]
     policy_matrix=[]
@@ -81,10 +84,13 @@ def run_evm(chains, root: Path, *, config: dict):
             "invented_digest":invented_digest,"gas_used":b3_receipt.gasUsed,
             "registration_ms":(time.perf_counter_ns()-b3_start)/1e6,
             "source_receipt_verified":False,"status":"UNVERIFIED_DESTINATION_ASSERTION"})
-        for method in ("centralized","threshold","proof_based"):
+        method_order=["centralized","threshold","proof_based"]
+        random.Random(seed+8191*trial).shuffle(method_order)
+        for method in method_order:
             # Matched underlying incident content; distinct source tx/events for each route
             # because destination registration consumes each source event exactly once.
             started=time.perf_counter_ns()
+            cpu_before=process.cpu_times()
             src,receipt=chains.commit(incident, f"{trial}-{method}")
             conf=chains.mine_confirmations(src.block_number,confirmations)
             checkpoint_receipt=None
@@ -120,6 +126,28 @@ def run_evm(chains, root: Path, *, config: dict):
                 "matching_decisions":decision==repeated,"decision":decision["decision"]})
             register_receipt=chains.register(passport)
             finished=time.perf_counter_ns()
+            cpu_after=process.cpu_times()
+            cpu_s=(cpu_after.user+cpu_after.system)-(cpu_before.user+cpu_before.system)
+            rss_mib=process.memory_info().rss/(1024**2)
+            source_tx=chains.source.eth.get_transaction(receipt.transactionHash)
+            dest_tx=chains.dest.eth.get_transaction(register_receipt.transactionHash)
+            checkpoint_tx=(chains.dest.eth.get_transaction(checkpoint_receipt.transactionHash)
+                           if checkpoint_receipt else None)
+            calldata_bytes=(len(source_tx["input"])+len(dest_tx["input"])+
+                            (len(checkpoint_tx["input"]) if checkpoint_tx else 0))
+            onchain_event_bytes=sum(len(log["data"])+32*len(log["topics"]) for log in receipt["logs"])
+            with receipts_path.open("a",encoding="utf-8") as handle:
+                handle.write(json.dumps({"trial":trial,"method":method,
+                    "source":{"tx_hash":src.tx_hash,"block":int(receipt.blockNumber),
+                              "gas":int(receipt.gasUsed),"status":int(receipt.status),
+                              "logs":[{"address":log["address"],
+                                "topics":["0x"+topic.hex() for topic in log["topics"]],
+                                "data":"0x"+bytes(log["data"]).hex()} for log in receipt["logs"]]},
+                    "destination":{"tx_hash":"0x"+register_receipt.transactionHash.hex(),
+                        "block":int(register_receipt.blockNumber),
+                        "gas":int(register_receipt.gasUsed),"status":int(register_receipt.status)},
+                    "checkpoint_tx":("0x"+checkpoint_receipt.transactionHash.hex()) if checkpoint_receipt else None
+                    },sort_keys=True)+"\n")
             # A second registration is prohibited by destination contract, as is
             # any later independent verification using consumed state.
             replay_verdict=verify_passport(passport,eval_policy,ctx)
@@ -152,6 +180,9 @@ def run_evm(chains, root: Path, *, config: dict):
                 "source_gas":receipt.gasUsed,"registration_gas":register_receipt.gasUsed,
                 "checkpoint_gas":checkpoint_receipt.gasUsed if checkpoint_receipt else 0,
                 "passport_bytes":compact_bytes(passport),"observed_confirmations":conf,
+                "cpu_s":cpu_s,"rss_mib":rss_mib,
+                "tx_count":2+int(checkpoint_receipt is not None),
+                "calldata_bytes":calldata_bytes,"source_event_bytes":onchain_event_bytes,
                 "source_block":src.block_number,"source_tx":src.tx_hash,
                 "destination_tx":"0x"+register_receipt.transactionHash.hex()})
             LOG.info("trial=%s method=%s gas=%s verdict=%s",trial,method,register_receipt.gasUsed,decision["decision"])
