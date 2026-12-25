@@ -123,7 +123,10 @@ class Chains:
 
     def proof_verifier(self, proof: dict, source: dict, policy, now: int):
         cp = self.lookup_checkpoint(source["block_number"])
-        if not cp["exists"] or not 0 <= now - cp["anchored_at"] <= policy.maximum_checkpoint_age_seconds:
+        # Compare EVM timestamps to the destination chain clock rather than
+        # the host clock; rapid Anvil mining can advance block timestamps.
+        destination_now = int(self.dest.eth.get_block("latest")["timestamp"])
+        if not cp["exists"] or not 0 <= destination_now - cp["anchored_at"] <= policy.maximum_checkpoint_age_seconds:
             return False
         block = self.source.eth.get_block(source["block_number"])
         if hex0(block.hash).lower() != source["block_hash"].lower():
