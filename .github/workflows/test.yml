@@ -99,3 +99,27 @@ jobs:
           name: ccepp-research-${{ matrix.id }}
           path: output/
           if-no-files-found: warn
+
+  one-command-docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run fresh-checkout entry point without preinstalling Forge or dependencies
+        run: python3 Main.py
+        env:
+          CCEPP_REPORTS: '6'
+          CCEPP_EVM_REPORTS: '2'
+          CCEPP_REPETITIONS: '2'
+          CCEPP_CONFIRMATIONS: '2'
+          CCEPP_OUTPUT: 'output'
+      - name: Preserve output even if startup fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccepp-one-command-docker-smoke
+          path: output/
+          if-no-files-found: warn
