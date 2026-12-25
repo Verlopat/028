@@ -155,7 +155,16 @@ def mutate(passport: dict, attack_id: str, *, committee_keys=None, now=None):
 def attack_suite(passport: dict, ctx: VerificationContext, policy: Policy,
                  *, issuer=None, committee_keys=None, relayer_key=None) -> list[dict]:
     results=[]
+    method=passport["body"]["transfer_method"]
+    restricted={"AT6":"centralized","AT7":"threshold","AT8":"threshold","AT9":"proof_based"}
     for attack_id, name in ATTACKS.items():
+        if attack_id in restricted and method!=restricted[attack_id]:
+            results.append({"attack":attack_id,"name":name,
+                "decision":"NOT_APPLICABLE","expected_detection":False,
+                "detected":False,"liveness_failure":False,
+                "residual_risk":False,"applicable":False,
+                "reason_codes":"METHOD_NOT_APPLICABLE"})
+            continue
         target, reg, fake_time, residual = mutate(passport,attack_id)
         # For AT5/AT6/AT7/AT9, keep the modified content inside a newly signed
         # issuer passport so the attack actually reaches the relevant verifier.
