@@ -73,7 +73,8 @@ def compile_contracts():
     if shutil.which("forge"):
         run(["forge","build","--root",str(ROOT)])
     elif shutil.which("docker"):
-        run(["docker","run","--rm","--user",f"{os.getuid()}:{os.getgid()}",
+        run(["docker","run","--rm","--user","0:0",
+             "--env","HOME=/tmp","--env","FOUNDRY_DIR=/tmp/foundry",
              "--volume",f"{ROOT}:/work","--workdir","/work",
              "--entrypoint","forge","ghcr.io/foundry-rs/foundry:stable","build","--root","/work"])
     else:
