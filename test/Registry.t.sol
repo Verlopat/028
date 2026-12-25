@@ -4,6 +4,7 @@ import "../contracts/EvidenceRegistry.sol";
 import "../contracts/RevocationRegistry.sol";
 import "../contracts/PassportRegistry.sol";
 import "../contracts/CheckpointRegistry.sol";
+import "../contracts/DestinationOnlyRegistry.sol";
 contract RegistryTest {
     function testCommit() public {
         EvidenceRegistry r = new EvidenceRegistry();
@@ -34,5 +35,16 @@ contract RegistryTest {
         require(exists && hash==bytes32(uint256(4)) && root==bytes32(uint256(5)) && txroot==bytes32(uint256(8)),"checkpoint mismatch");
         (bool success,)=address(cp).call(abi.encodeWithSelector(cp.pin.selector,uint256(123),bytes32(uint256(6)),bytes32(uint256(7)),bytes32(uint256(9))));
         require(!success,"overwritten checkpoint");
+    }
+    function testUnverifiedBaselineCanStoreFalseClaim() public {
+        DestinationOnlyRegistry baseline = new DestinationOnlyRegistry();
+        bytes32 bogusClaim=bytes32(uint256(101));
+        bytes32 falseDigest=bytes32(uint256(202));
+        baseline.recordUnverifiedClaim(bogusClaim,falseDigest);
+        (bytes32 claimed,address sender,,bool exists)=baseline.claims(bogusClaim);
+        require(exists && claimed==falseDigest && sender==address(this),"B3 baseline failed");
+        (bool success,)=address(baseline).call(
+            abi.encodeWithSelector(baseline.recordUnverifiedClaim.selector,bogusClaim,bytes32(uint256(203))));
+        require(!success,"duplicate B3 claim accepted");
     }
 }
