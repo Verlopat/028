@@ -214,12 +214,12 @@ def confidence_intervals(samples: list[float], seed=123):
     rand=random.Random(seed)
     n=len(samples)
     boots=[]
-    for _ in range(1000):
+    for _ in range(10000):
         boots.append(statistics.median(rand.choices(samples,k=n)))
     boots.sort()
     return {"median":statistics.median(samples),"mean":statistics.mean(samples),
             "stdev":statistics.stdev(samples) if n>1 else 0,
-            "p025":boots[25],"p975":boots[975],"n":n}
+            "p025":boots[250],"p975":boots[9750],"resamples":10000,"n":n}
 
 
 def summarize(measurements: list[dict], attacks: list[dict], output: Path, *, config: dict, metadata: dict):
@@ -233,8 +233,10 @@ def summarize(measurements: list[dict], attacks: list[dict], output: Path, *, co
     group={}
     for method in sorted({r["method"] for r in measurements}):
         rows=[r for r in measurements if r["method"]==method]
+        metrics=("issue_ms","verify_ms","transfer_ms","registration_gas","source_gas",
+                 "checkpoint_gas","passport_bytes","cpu_s","rss_mib","tx_count","calldata_bytes")
         group[method]={k:confidence_intervals([float(row[k]) for row in rows])
-                       for k in ("issue_ms","verify_ms","transfer_ms","registration_gas","source_gas","passport_bytes")}
+                       for k in metrics if all(k in row for row in rows)}
     # Hypothesis testing is blocked for groups without matched observations.
     pvalues=[];comparisons=[]
     for a,b in (("centralized","threshold"),("centralized","proof_based"),("threshold","proof_based")):
@@ -245,7 +247,22 @@ def summarize(measurements: list[dict], attacks: list[dict], output: Path, *, co
         deltas=[left[i]["verify_ms"]-right[i]["verify_ms"] for i in paired]
         if all(x==0 for x in deltas):p=1.0
         else:p=float(wilcoxon(deltas).pvalue)
-        comparisons.append({"left":a,"right":b,"n":len(paired),"median_delta_ms":statistics.median(deltas),"p_uncorrected":p})
+        from scipy.stats import rankdata
+        nonzero=[d for d in deltas if d!=0]
+        ranked=rankdata([abs(d) for d in nonzero])
+        pos=sum(rank for rank,d in zip(ranked,nonzero) if d>0)
+        neg=sum(rank for rank,d in zip(ranked,nonzero) if d<0)
+        effect=(pos-neg)/(pos+neg) if pos+neg else 0.0
+        boots=[]
+        bootstrap_rng=random.Random(314159)
+        for _ in range(10000):
+            boots.append(statistics.median(bootstrap_rng.choices(deltas,k=len(deltas))))
+        boots.sort()
+        comparisons.append({"left":a,"right":b,"n":len(paired),
+            "median_delta_ms":statistics.median(deltas),
+            "median_paired_diff_95_bootstrap_ci_ms":[boots[250],boots[9750]],
+            "bootstrap_resamples":10000,"rank_biserial_correlation":effect,
+            "p_uncorrected":p})
         pvalues.append(p)
     if pvalues:
         adjusted=multipletests(pvalues,method="holm")[1]
