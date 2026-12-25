@@ -56,7 +56,11 @@ class Chains:
         if receipt.status != 1:
             raise RuntimeError(f"{name} deployment reverted")
         contract = w3.eth.contract(address=receipt.contractAddress, abi=abi)
-        self.deployments[name] = {"address": contract.address,"gas_used": receipt.gasUsed,"tx_hash": hex0(txhash)}
+        self.deployments[name] = {"address": contract.address,"gas_used": receipt.gasUsed,
+            "tx_hash": hex0(txhash),
+            "creation_bytecode_keccak":hex0(keccak(bytes.fromhex(bytecode.removeprefix("0x")))),
+            "runtime_bytecode_keccak":hex0(keccak(w3.eth.get_code(receipt.contractAddress))),
+            "abi_sha256":hash_obj("artifact",abi)}
         return contract
 
     def deploy(self, issuer_key_id: str):
