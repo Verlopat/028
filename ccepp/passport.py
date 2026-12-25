@@ -55,7 +55,8 @@ class VerificationContext:
     """
     def __init__(self, *, source_chain: int, dest_chain: int, authorized_issuers: set[str],
                  relayer_keys: set[str], committee_keys: set[str], checkpoint_verify: Callable | None = None,
-                 registry=None, now: int | None = None, required_source_contract: str | None = None):
+                 registry=None, now: int | None = None, required_source_contract: str | None = None,
+                 experimental_mode: bool = False):
         self.source_chain = source_chain
         self.dest_chain = dest_chain
         self.issuers = authorized_issuers
@@ -65,14 +66,25 @@ class VerificationContext:
         self.registry = registry
         self.now = int(time.time()) if now is None else now
         self.source_contract = required_source_contract
+        self.experimental_mode = experimental_mode
 
 
-def verify_passport(raw: dict, policy: Policy, context: VerificationContext) -> dict:
+def verify_passport(raw: dict, policy: Policy, context: VerificationContext,
+                    *, experimental_disable: tuple[str, ...] = ()) -> dict:
+    # Feature omission is permitted ONLY in explicitly marked local ablation contexts.
+    disabled = set(experimental_disable)
+    ablatable = {"source_chain","source_contract","replay","revocation",
+                 "confirmation","destination_binding"}
+    if disabled and (not context.experimental_mode or not disabled <= ablatable):
+        raise ValueError("unsafe ablation controls require an experimental verification context")
     checks = {}
     reasons = []
     residual = []
 
     def check(name: str, outcome: bool):
+        if name in disabled:
+            checks[name] = "ablated"
+            return
         checks[name] = "pass" if outcome else "fail"
         if not outcome:
             reasons.append(name.upper())
@@ -151,7 +163,7 @@ def verify_passport(raw: dict, policy: Policy, context: VerificationContext) -> 
                 check("checkpoint_verified", False)
         residual = ASSUMPTIONS[body.transfer_method]
 
-    if revoked:
+    if revoked and "revocation" not in disabled:
         decision = "REVOKED"
     elif not checks["freshness"] == "pass":
         decision = "EXPIRED"
@@ -159,7 +171,7 @@ def verify_passport(raw: dict, policy: Policy, context: VerificationContext) -> 
         decision = "CONFLICT"
     elif checks["confirmation"] == "fail" and all(v == "pass" for k, v in checks.items() if k != "confirmation"):
         decision = "PENDING_FINALITY"
-    elif all(v == "pass" for v in checks.values()):
+    elif all(v in ("pass", "ablated") for v in checks.values()):
         decision = "ACCEPT_WITH_ASSUMPTIONS" if residual else "ACCEPT"
     elif checks.get("checkpoint_verified") == "fail":
         decision = "UNVERIFIABLE"
@@ -168,4 +180,5 @@ def verify_passport(raw: dict, policy: Policy, context: VerificationContext) -> 
     return {"passport_id": body.passport_id, "decision": decision,
             "assurance_level": "medium" if decision == "ACCEPT_WITH_ASSUMPTIONS" else "none" if decision != "ACCEPT" else "high",
             "checks": checks, "reason_codes": reasons if reasons else ["TRUST_ASSUMPTIONS_ACCEPTED"] if residual else ["ALL_CHECKS_PASSED"],
-            "residual_assumptions": residual}
+            "residual_assumptions": residual,
+            "ablation_test_only": sorted(disabled) if disabled else []}
