@@ -100,3 +100,12 @@ def verify_obj(public: str, kind: str, obj, signature: str) -> bool:
 
 def compact_bytes(obj) -> int:
     return len(canonical(obj))
+
+def source_locator(source: dict) -> str:
+    """Hash only immutable event coordinates, excluding the asserted digest.
+
+    A conflicting digest for the same event must not bypass replay protection.
+    """
+    fields = ("chain_id", "contract", "source_issuer", "tx_hash",
+              "block_hash", "block_number", "transaction_index", "event_index")
+    return hash_obj("source", {k: source[k] for k in fields})
