@@ -201,12 +201,15 @@ def attack_suite(passport: dict, ctx: VerificationContext, policy: Policy,
             checkpoint_verify=ctx.checkpoint_verify,registry=reg,
             now=fake_time if fake_time is not None else ctx.now,
             required_source_contract=ctx.source_contract)
+        verification_started=time.perf_counter_ns()
         result=verify_passport(target, policy, mutated_ctx)
+        detection_latency_ms=(time.perf_counter_ns()-verification_started)/1e6
         verdict=result["decision"]
         detected = verdict not in ("ACCEPT", "ACCEPT_WITH_ASSUMPTIONS")
         results.append({"attack": attack_id,"name":name,"decision":verdict,
                         "expected_detection":not residual,"detected":detected,
                         "liveness_failure":False,"residual_risk":residual,
+                        "detection_latency_ms":detection_latency_ms,
                         "reason_codes":";".join(result["reason_codes"])})
     return results
 
@@ -274,9 +277,15 @@ def summarize(measurements: list[dict], attacks: list[dict], output: Path, *, co
     total=len(evaluated)
     detected=sum(bool(r.get("detected")) for r in evaluated)
     ci=binomtest(detected,total).proportion_ci(confidence_level=0.95,method="exact") if total else None
+    valid_rejections=sum(r.get("verdict") not in ("ACCEPT","ACCEPT_WITH_ASSUMPTIONS")
+                         for r in measurements if "verdict" in r)
+    valid_count=len(measurements)
     summary={"scope":"LOCAL_ANVIL_EVM_WITH_TRUSTED_CHECKPOINT_NOT_CONSENSUS_CLIENT",
              "config":config,"environment":metadata,"methods":group,
-             "security":{"evaluated_invalid_cases":total,"detected":detected,
+             "security":{"valid_cases_tested":valid_count,
+                         "valid_false_rejections":valid_rejections,
+                         "false_positive_rate":valid_rejections/valid_count if valid_count else None,
+                         "evaluated_invalid_cases":total,"detected":detected,
                          "coverage":detected/total if total else None,
                          "exact_binomial_ci_95":[ci.low,ci.high] if ci else None},
              "tests":comparisons,"human_study_status":"NOT_CONDUCTED_NO_PARTICIPANT_DATA"}
