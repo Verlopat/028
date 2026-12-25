@@ -64,6 +64,7 @@ class Chains:
         self.contracts["revocations"] = self._deploy("RevocationRegistry", self.dest, self.dest_account)
         self.contracts["checkpoints"] = self._deploy("CheckpointRegistry", self.dest, self.dest_account)
         self.contracts["passports"] = self._deploy("PassportRegistry", self.dest, self.dest_account, self.contracts["revocations"].address)
+        self.contracts["baseline"] = self._deploy("DestinationOnlyRegistry", self.dest, self.dest_account)
         self.call_dest(self.contracts["passports"].functions.setIssuer(as_bytes32(issuer_key_id), True))
         return self.deployments
 
@@ -145,6 +146,11 @@ class Chains:
 
     def status(self, passport_id: str, source_hash: str, issuer_key: str):
         return self.registry_status(passport_id, source_hash, issuer_key)
+
+    def register_unverified_claim(self, claim_id: str, asserted_digest: str):
+        """B3 weak baseline deliberately records assertions without provenance checks."""
+        return self.call_dest(self.contracts["baseline"].functions.recordUnverifiedClaim(
+            as_bytes32(claim_id), as_bytes32(asserted_digest)))
 
     def register(self, passport: dict):
         from .crypto import hash_obj, source_locator
