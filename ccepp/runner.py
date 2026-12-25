@@ -197,6 +197,18 @@ def run_evm(chains, root: Path, *, config: dict):
     for label, rows in (("e2_policy_comparison",policy_matrix),("e4_reproducibility",reproducibility),
                         ("e6_residual_risk",residual)):
         save_parquet(out/f"results/raw/{label}.parquet",rows)
+    # A1–A7: controlled P1 ablations. The on-chain registrar remains secure;
+    # these results never claim an on-chain replay bypass or user-study finding.
+    from .ablations import evaluate_p1_ablations
+    sample_p1=json.loads((out/"artifacts/passports/proof_based.json").read_text())
+    source_ref=sample_p1["body"]["source"]
+    ablation_context=VerificationContext(source_chain=chains.source_id,dest_chain=chains.dest_id,
+        authorized_issuers={identity["issuer"]},relayer_keys={public_hex(relayer)},
+        committee_keys={public_hex(k) for k in committee}, checkpoint_verify=chains.proof_verifier,
+        registry=None,required_source_contract=source_ref["contract"])
+    ablation_results=evaluate_p1_ablations(sample_p1,issuer,eval_policy,ablation_context)
+    save_csv(out/"results/raw/e1_ablations.csv",ablation_results)
+    save_parquet(out/"results/raw/e1_ablations.parquet",ablation_results)
     # An E5 pilot requires actual human consent, and is never fabricated.
     from .study import prepare_study
     prepare_study(out/"study")
