@@ -20,12 +20,10 @@ LOG=logging.getLogger(__name__)
 
 
 def policies():
-    return {
-        "low": Policy.permissive(),
-        "medium": Policy(policy_id="medium-v1",accepted_methods=["threshold","proof_based"],allow_trusted_checkpoint=True),
-        "high": Policy(policy_id="high-v1",accepted_methods=["proof_based"],minimum_confirmations=6,
-                       allow_trusted_checkpoint=True),
-    }
+    """Load strict, versioned policy JSON instead of hidden hard-coded settings."""
+    directory=Path(__file__).resolve().parents[1]/"config"/"policies"
+    return {level:Policy.model_validate_json((directory/f"{level}_assurance_v1.json").read_text())
+            for level in ("low","medium","high")}
 
 
 def run_evm(chains, root: Path, *, config: dict):
