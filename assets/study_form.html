@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CCEPP pilot — offline participant questionnaire</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:740px;margin:2rem auto;padding:0 1rem;color:#111;background:#fff}fieldset{border:1px solid #444;margin:1.2rem 0;padding:1rem}button,select,input{font:inherit;padding:.45rem}button{background:#111;color:#fff;border:0;cursor:pointer}label{display:block;margin:.7rem 0}article{padding:1rem;border:1px solid #777}small{color:#444}.hidden{display:none}</style>
+</head><body>
+<h1>Cross-chain evidence review pilot</h1>
+<p>This is an offline research instrument, not an actual evidence-verification service. No information is submitted over a network. Run the study only after required institutional review and informed consent. Do not enter names, emails, addresses or sensitive information.</p>
+<section id="consentSection"><fieldset><legend>Consent and eligibility</legend>
+<label><input id="adult" type="checkbox"> I am at least 18 years old.</label>
+<label><input id="consent" type="checkbox"> I voluntarily agree to take part; I may stop without exporting data.</label>
+<label>Anonymous participant code: <input id="code" maxlength="24" autocomplete="off" placeholder="Research-generated random code"></label>
+</fieldset><button id="begin">Begin questionnaire</button><p id="error" role="alert"></p></section>
+<section class="hidden" id="task"><p id="progress"></p><article id="scenario"></article>
+<fieldset><legend>Review your decision</legend>
+<label>Should the destination trust this specific claim?
+<select id="decision"><option value="">Select</option><option>ACCEPT</option><option>REJECT</option><option>PENDING</option><option>UNCERTAIN</option></select></label>
+<label>Which source of trust remains most relevant?
+<select id="actor"><option value="">Select</option><option value="relayer">Relayer operator</option><option value="committee">Signature committee</option><option value="checkpoint">Checkpoint administrator</option><option value="none">No external authority</option><option value="uncertain">Uncertain</option></select></label>
+<label>Confidence (1–5): <select id="confidence"><option value="">Select</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+<label>Clarity (1–5): <select id="clarity"><option value="">Select</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+</fieldset><button id="next">Submit answer</button><p id="taskError" role="alert"></p></section>
+<section class="hidden" id="done"><h2>Completed</h2><p>Your answers remain on this device. Download the CSV and hand it only to your authorised study organiser if you wish to contribute. No upload occurred.</p><button id="download">Download anonymous CSV</button></section>
+<script>
+"use strict";
+const cases=[
+ {id:"C1",event:"A single relayer signs an otherwise well-formed incident evidence passport. The relayer's authority has not been revoked.",decision:"ACCEPT",actor:"relayer",explain:"The relayer signature is valid. The residual dependence is the honesty of one relayer."},
+ {id:"C2",event:"A 2-of-3 committee passport contains only one valid committee signature.",decision:"REJECT",actor:"committee",explain:"The required threshold is two. Only one authorised signature is present; the claim is rejected."},
+ {id:"C3",event:"A receipt is bound to a checkpoint on the destination chain; the checkpoint was supplied by an authorised administrator.",decision:"ACCEPT",actor:"checkpoint",explain:"Inclusion can be checked against the pinned checkpoint, but checkpoint correctness still depends on its administrator."},
+ {id:"C4",event:"A source event has one confirmation, but the stated verifier policy requires six confirmations.",decision:"PENDING",actor:"none",explain:"Insufficient confirmations leave the passport pending. This is not a decision on the factual truth of the incident."},
+ {id:"C5",event:"Three authorised committee signers attest to a report. A key was subsequently revoked before destination verification.",decision:"REJECT",actor:"committee",explain:"Revoked signing authority cannot be used to satisfy the acceptance policy."},
+ {id:"C6",event:"A correct receipt proof is provided against a checkpoint, but the checkpoint's allowed freshness window has elapsed.",decision:"REJECT",actor:"checkpoint",explain:"The proof's inclusion is not enough because the checkpoint is stale under the given policy."}
+];
+const $=id=>document.getElementById(id);
+let rows=[],order=[],position=0,startedAt=0,anon="";
+function mix(arr){for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
+function render(){const row=order[position]; $("progress").textContent="Scenario "+(position+1)+" of "+order.length+" • "+(row.condition==="passport"?"Evidence explanation":"Transfer-status control");$("scenario").textContent=row.item.event;$("scenario").textContent += row.condition==="passport"?" Explanation: "+row.item.explain:" Transfer status: evidence delivered to destination. Source and destination transaction references recorded.";for(const id of ["decision","actor","confidence","clarity"])$(id).value="";$("taskError").textContent="";startedAt=performance.now();}
+$("begin").onclick=()=>{anon=$("code").value.trim();if(!$("adult").checked||!$("consent").checked||!/^[-A-Za-z0-9_]{4,24}$/.test(anon)){$("error").textContent="Confirm adult eligibility and consent; enter a random 4–24 character anonymous code.";return;}const shuffled=mix(cases.slice());const first=Math.random()<.5?"control":"passport";order=shuffled.map((item,i)=>({item,condition:i%2===0?first:(first==="control"?"passport":"control")}));$("consentSection").classList.add("hidden");$("task").classList.remove("hidden");render();};
+$("next").onclick=()=>{const chosen=$("decision").value,trust=$("actor").value,confidence=$("confidence").value,clarity=$("clarity").value;if(!chosen||!trust||!confidence||!clarity){$("taskError").textContent="Please answer all fields.";return;}const item=order[position];rows.push({anonymous_id:anon,consent:"yes",condition:item.condition,scenario_id:item.item.id,correct_decision:item.item.decision,decision:chosen,correct_trust_actor:item.item.actor,trust_actor:trust,response_time_seconds:((performance.now()-startedAt)/1000).toFixed(3),confidence,clarity});position++;if(position===order.length){$("task").classList.add("hidden");$("done").classList.remove("hidden");}else render();};
+$("download").onclick=()=>{const cols=["anonymous_id","consent","condition","scenario_id","correct_decision","decision","correct_trust_actor","trust_actor","response_time_seconds","confidence","clarity"];const csv=[cols.join(","),...rows.map(r=>cols.map(c=>JSON.stringify(r[c])).join(","))].join("\r\n");const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="ccepp_pilot_"+anon+".csv";a.click();URL.revokeObjectURL(url);};
+</script></body></html>
