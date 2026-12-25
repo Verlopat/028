@@ -124,12 +124,20 @@ def verify_passport(raw: dict, policy: Policy, context: VerificationContext) -> 
         check("statement_binding", artifact.get("statement") == statement and artifact.get("kind") == body.transfer_method)
         allowed = context.relayers if body.transfer_method == "centralized" else context.committee
         valid_signers = set()
+        revoked_present = False
         for signature in artifact.get("signatures", []):
             pk = signature.get("public_key", "")
-            if pk in allowed and verify_obj(pk, "relay" if body.transfer_method == "centralized" else "committee",
+            if pk not in allowed:
+                continue
+            is_revoked = bool(context.registry is not None and
+                              hasattr(context.registry, "is_key_revoked") and
+                              context.registry.is_key_revoked(pk))
+            revoked_present = revoked_present or is_revoked
+            if not is_revoked and verify_obj(pk, "relay" if body.transfer_method == "centralized" else "committee",
                                             statement, signature.get("signature", "")):
                 valid_signers.add(pk)
         needed = 1 if body.transfer_method == "centralized" else policy.minimum_threshold
+        check("signer_revocation", not revoked_present)
         check("signature_quorum", len(valid_signers) >= needed)
         residual = ASSUMPTIONS[body.transfer_method]
     else:

@@ -91,3 +91,11 @@ def test_signer_compromise_is_residual_not_magically_detected():
 def test_streamed_reports_are_reproducible():
     assert list(synthetic_incidents(10,4))==list(synthetic_incidents(10,4))
     assert list(synthetic_incidents(10,4))!=list(synthetic_incidents(10,5))
+def test_revoked_relayer_and_committee_signer_fail():
+    for method in ("centralized", "threshold"):
+        passport,ctx,policy=fixture(method)
+        signer=passport["artifact"]["signatures"][0]["public_key"]
+        ctx.registry.revoked.add(key_id(signer))
+        decision=verify_passport(passport,policy,ctx)
+        assert decision["decision"]=="REJECT"
+        assert decision["checks"]["signer_revocation"]=="fail"

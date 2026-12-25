@@ -93,6 +93,9 @@ class SnapshotRegistry:
         self.used_sources=set()
         self.conflicts=set()
 
+    def is_key_revoked(self, public_key):
+        return key_id(public_key) in self.revoked
+
     def status(self, pid, sid, key):
         return {"revoked": pid in self.revoked or sid in self.revoked or key in self.revoked,
                 "replay": pid in self.used_passports or sid in self.used_sources,

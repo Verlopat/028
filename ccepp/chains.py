@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from web3 import Web3
 from eth_utils import keccak
-from .crypto import hash_obj, source_locator
+from .crypto import hash_obj, source_locator, key_id
 from .models import SourceRef
 from .evm_proofs import generate, verify, hex0, numeric
 
@@ -133,6 +133,10 @@ class Chains:
         if hex0(block.hash).lower() != source["block_hash"].lower():
             return False
         return verify(proof, source, cp, expected_topic0=EVENT_TOPIC0)
+
+    def is_key_revoked(self, public_key: str):
+        return bool(self.contracts["revocations"].functions.keyRevoked(
+            as_bytes32(key_id(public_key))).call())
 
     def registry_status(self, passport_id: str, source_hash: str, issuer_key: str):
         reg = self.contracts["passports"]
